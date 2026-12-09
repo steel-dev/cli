@@ -134,17 +134,13 @@ fn build_create_body(options: &CreateSessionOptions) -> Value {
         }
     }
 
-    if options.stealth && options.stealth_without_captcha {
-        obj.insert(
-            "stealthConfig".into(),
-            json!({"humanizeInteractions": true}),
-        );
-    } else if options.stealth {
-        obj.insert(
-            "stealthConfig".into(),
-            json!({"humanizeInteractions": true, "autoCaptchaSolving": true}),
-        );
-        obj.insert("solveCaptcha".into(), json!(true));
+    // `stealth: true` is the Stealth browser with humanized input and automatic CAPTCHA solving.
+    // The deprecated `stealthConfig` would keep the standard browser.
+    if options.stealth {
+        obj.insert("stealth".into(), json!(true));
+        if !options.stealth_without_captcha {
+            obj.insert("solveCaptcha".into(), json!(true));
+        }
     }
 
     if options.use_proxy {
@@ -401,21 +397,17 @@ mod tests {
             stealth: true,
             ..Default::default()
         });
-        assert_eq!(body["solveCaptcha"], true);
-        assert!(body["stealthConfig"].is_object());
+        assert_eq!(body, json!({"stealth": true, "solveCaptcha": true}));
     }
 
     #[test]
-    fn create_body_stealth_without_captcha_keeps_humanizing_only() {
+    fn create_body_stealth_without_captcha_keeps_the_stealth_browser() {
         let body = build_create_body(&CreateSessionOptions {
             stealth: true,
             stealth_without_captcha: true,
             ..Default::default()
         });
-        assert_eq!(
-            body,
-            json!({"stealthConfig": {"humanizeInteractions": true}})
-        );
+        assert_eq!(body, json!({"stealth": true}));
     }
 
     #[test]
