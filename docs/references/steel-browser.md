@@ -50,19 +50,24 @@ Main flags:
 
 Flag semantics:
 
-- `--stealth` applies a session-creation preset:
-  - `stealthConfig.humanizeInteractions = true`
-  - `stealthConfig.autoCaptchaSolving = true`
+- `--stealth` asks for the Stealth browser:
+  - `stealth = true`: the Stealth browser, with humanized interactions and
+    automatic CAPTCHA solving
   - `solveCaptcha = true`
-  - If the plan refuses CAPTCHA solving (`plan_feature_unavailable` or
-    `deposit_required`), the session starts again without it and the output
+  - If the account is not verified (`stealth_browser_locked`), the session starts
+    again without the Stealth browser and CAPTCHA solving, and the output
     carries a note in `data.notes`. Interactions are still humanized.
-  - On `deposit_required`, the note carries the link to verify the account
-    (the API's `unlockUrl`). Pass it to your user: adding $10 of credits once
-    turns on CAPTCHA solving and Steel proxies.
-- `--solve-captcha` enables manual CAPTCHA solving for new sessions:
+  - If the plan refuses CAPTCHA solving (`plan_feature_unavailable` or
+    `deposit_required`), the session starts again on the Stealth browser
+    without it, with a note in `data.notes`.
+  - On `stealth_browser_locked` and `deposit_required`, the note carries the link
+    to verify the account (the API's `unlockUrl`). Pass it to your user: adding
+    $10 of credits once turns on the Stealth browser, CAPTCHA solving and Steel
+    proxies.
+- Without `--stealth`, the CLI sends no `stealth`, so the session gets the
+  account's default browser.
+- `--solve-captcha` enables CAPTCHA solving for new sessions:
   - `solveCaptcha = true`
-  - `stealthConfig.autoCaptchaSolving` is not forced on
   - If the plan refuses it, the command fails. It is never dropped.
 - `--proxy <url>` sets `proxyUrl` on session creation (your own proxy). It must be
   a URL. The Sessions API may return `proxySource: "external"` rather than

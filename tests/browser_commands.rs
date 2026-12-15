@@ -902,12 +902,67 @@ async fn stealth_starts_without_captcha_when_the_plan_refuses_it() {
         let bodies = session_bodies(&server).await;
         assert_eq!(bodies.len(), 2);
         assert_eq!(bodies[0]["solveCaptcha"], true);
+        assert_eq!(bodies[0]["stealth"], true);
         assert!(bodies[1].get("solveCaptcha").is_none());
-        assert_eq!(
-            bodies[1]["stealthConfig"],
-            json!({"humanizeInteractions": true})
-        );
+        assert_eq!(bodies[1]["stealth"], true);
+        assert!(bodies[1].get("stealthConfig").is_none());
     }
+}
+
+async fn refuse_stealth_browser(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v1/sessions"))
+        .and(body_partial_json(json!({"stealth": true})))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "error": "Forbidden",
+            "code": "stealth_browser_locked",
+            "param": "stealth",
+            "message": "The Stealth browser needs a verified account.",
+            "unlockUrl": "https://app.steel.dev/overview?open=verify-account"
+        })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn stealth_starts_a_plain_session_when_the_account_is_not_verified() {
+    let server = MockServer::start().await;
+    refuse_stealth_browser(&server).await;
+    accept_sessions(&server).await;
+    let cli = Cli::new(&server);
+
+    let started = cli.run(&["browser", "start", "--stealth"]).await;
+    assert!(started.status.success(), "{started:?}");
+    let note = json_out(&started)["data"]["notes"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(note.contains("without the Stealth browser"), "{note}");
+    assert!(note.contains("Tell your user"), "{note}");
+    assert!(
+        note.contains("https://app.steel.dev/overview?open=verify-account"),
+        "{note}"
+    );
+    let bodies = session_bodies(&server).await;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0]["stealth"], true);
+    assert!(bodies[1].get("stealth").is_none());
+    assert!(bodies[1].get("solveCaptcha").is_none());
+}
+
+#[tokio::test]
+async fn an_explicit_captcha_request_keeps_the_stealth_refusal() {
+    let server = MockServer::start().await;
+    refuse_stealth_browser(&server).await;
+    accept_sessions(&server).await;
+    let cli = Cli::new(&server);
+
+    let refused = cli
+        .run(&["browser", "start", "--stealth", "--solve-captcha"])
+        .await;
+    assert!(!refused.status.success());
+    assert_eq!(session_bodies(&server).await.len(), 1);
 }
 
 #[tokio::test]

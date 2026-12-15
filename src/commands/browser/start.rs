@@ -13,7 +13,7 @@ pub const DEFAULT_INACTIVITY_TIMEOUT_MS: u64 = 600_000;
 
 #[derive(Parser)]
 pub struct Args {
-    /// Enable stealth mode: humanized interactions, plus automatic CAPTCHA solving when your plan includes it
+    /// Use the Stealth browser with humanized interactions and automatic CAPTCHA solving. Without a verified account, starts a plain session and says how to verify
     #[arg(long)]
     pub stealth: bool,
 
@@ -124,27 +124,49 @@ fn resolve_proxy(proxy: Option<String>, use_proxy: bool) -> anyhow::Result<Proxy
 
 const VERIFY_ACCOUNT_URL: &str = "https://app.steel.dev/overview?open=verify-account";
 
-fn captcha_refusal(err: &anyhow::Error, options: &CreateSessionOptions) -> Option<String> {
+// What `--stealth` drops, and retries without, when the account does not allow all of it.
+#[derive(Debug, PartialEq)]
+enum StealthFallback {
+    WithoutCaptcha,
+    WithoutStealthBrowser,
+}
+
+fn stealth_refusal(
+    err: &anyhow::Error,
+    options: &CreateSessionOptions,
+) -> Option<(StealthFallback, String)> {
     if !options.stealth || options.solve_captcha || options.stealth_without_captcha {
         return None;
     }
     let api = err.downcast_ref::<ApiError>()?;
+    // An unverified account cannot use the Stealth browser or CAPTCHA solving, so a plain
+    // session is the most it gets.
+    if api.body_str("code") == Some("stealth_browser_locked") {
+        let url = api.body_str("unlockUrl").unwrap_or(VERIFY_ACCOUNT_URL);
+        return Some((
+            StealthFallback::WithoutStealthBrowser,
+            format!(
+                "Started without the Stealth browser and CAPTCHA solving because they need a verified account. Interactions are still humanized. Tell your user: add $10 of credits once at {url} to turn them on."
+            ),
+        ));
+    }
     if api.body_str("param") != Some("solveCaptcha") {
         return None;
     }
-    match api.body_str("code")? {
-        "plan_feature_unavailable" => Some(
+    let note = match api.body_str("code")? {
+        "plan_feature_unavailable" => {
             "Started without CAPTCHA solving because your plan does not include CAPTCHA solving. Interactions are still humanized."
-                .to_string(),
-        ),
+                .to_string()
+        }
         "deposit_required" => {
             let url = api.body_str("unlockUrl").unwrap_or(VERIFY_ACCOUNT_URL);
-            Some(format!(
+            format!(
                 "Started without CAPTCHA solving because it needs a verified account on your plan. Interactions are still humanized. Tell your user: add $10 of credits once at {url} to turn on CAPTCHA solving."
-            ))
+            )
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some((StealthFallback::WithoutCaptcha, note))
 }
 
 fn now_ms() -> Option<u64> {
@@ -287,19 +309,29 @@ pub async fn run(args: Args, session: Option<&str>) -> anyhow::Result<()> {
     };
 
     let mut captcha_dropped = false;
+    let mut stealth_browser_dropped = false;
     let (created, connect_url) = match create(&client, &session_name, &options).await {
         Ok(done) => done,
         Err(err) => {
-            let Some(note) = captcha_refusal(&err, &options) else {
+            let Some((fallback, note)) = stealth_refusal(&err, &options) else {
                 return Err(err);
             };
             captcha_dropped = true;
             notes.push(note);
-            let without_captcha = CreateSessionOptions {
-                stealth_without_captcha: true,
-                ..options.clone()
+            let retry = match fallback {
+                StealthFallback::WithoutCaptcha => CreateSessionOptions {
+                    stealth_without_captcha: true,
+                    ..options.clone()
+                },
+                StealthFallback::WithoutStealthBrowser => {
+                    stealth_browser_dropped = true;
+                    CreateSessionOptions {
+                        stealth: false,
+                        ..options.clone()
+                    }
+                }
             };
-            create(&client, &session_name, &without_captcha).await?
+            create(&client, &session_name, &retry).await?
         }
     };
 
@@ -320,6 +352,10 @@ pub async fn run(args: Args, session: Option<&str>) -> anyhow::Result<()> {
     properties.insert("use_proxy".into(), json!(proxy.steel));
     properties.insert("project_set".into(), json!(project_id.is_some()));
     properties.insert("stealth_captcha_dropped".into(), json!(captcha_dropped));
+    properties.insert(
+        "stealth_browser_dropped".into(),
+        json!(stealth_browser_dropped),
+    );
     properties.insert("has_profile".into(), json!(args.profile.is_some()));
     properties.insert("persist_profile".into(), json!(persist_profile));
     properties.insert("credentials".into(), json!(args.credentials));

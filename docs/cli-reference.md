@@ -257,7 +257,7 @@ steel browser start
 
 ### Parameters
 
-- `--stealth` (boolean, optional): Enable stealth mode: humanized interactions, plus automatic CAPTCHA solving when your plan includes it
+- `--stealth` (boolean, optional): Use the Stealth browser with humanized interactions and automatic CAPTCHA solving. Without a verified account, starts a plain session and says how to verify
 - `-p, --proxy` (string, optional): Route the session through your own proxy (http://user:pass@host:port)
 - `--use-proxy` (boolean, optional): Use a Steel-managed residential proxy
 - `--project` (string, optional): Project to create the session in, needed with an organization-wide API key. Defaults to STEEL_PROJECT_ID
